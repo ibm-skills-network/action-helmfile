@@ -13,10 +13,8 @@ inputs:
     description: "helmfile version"
     default: "0.149.0"
     required: false
-  # A plugin whose version is empty is not installed. Every install downloads
-  # from GitHub, and each download is one more chance for the job to fail.
-  # helm-s3, helm-git and helm-x default to empty because labs-deploy,
-  # portals-deploy and apps-faculty-deploy have no s3 or git chart sources.
+  # An empty version skips the plugin. Our deploy repos don't use helm-s3,
+  # helm-git or helm-x, so those default to empty.
   helm-diff-version:
     description: "helm-diff plugin version. Empty skips it."
     default: "3.6.0"
@@ -72,13 +70,10 @@ runs:
         HELM_GIT_VERSION: ${{ inputs.helm-git-version }}
         HELM_X_VERSION: ${{ inputs.helm-x-version }}
       run: |
-        # Plugin install hooks download binaries from GitHub, and those downloads
-        # fail now and then. helm-s3's hook saves a GitHub error page as its
-        # tarball and then reports "Invalid checksum".
-        #
-        # A failed hook leaves the plugin registered. Installing it again then
-        # stops with "plugin already exists", so each retry removes it first.
-        # The name is the one in the plugin's plugin.yaml, which helm remove needs.
+        # Install hooks download from GitHub and sometimes fail. A failed hook
+        # leaves the plugin registered and reinstalling it errors with "plugin
+        # already exists", so each retry removes it first. name must match the
+        # plugin's plugin.yaml.
         install_plugin() {
           local name=$1 url=$2 version=$3
           if [ -z "$version" ]; then
