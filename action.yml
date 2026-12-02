@@ -13,25 +13,29 @@ inputs:
     description: "helmfile version"
     default: "0.149.0"
     required: false
+  # A plugin whose version is empty is not installed. Every install downloads
+  # from GitHub, and each download is one more chance for the job to fail.
+  # helm-s3, helm-git and helm-x default to empty because labs-deploy,
+  # portals-deploy and apps-faculty-deploy have no s3 or git chart sources.
   helm-diff-version:
-    description: "helm-diff plugin version"
+    description: "helm-diff plugin version. Empty skips it."
     default: "3.6.0"
     required: false
   helm-secrets-version:
-    description: "helm-secrets plugin version"
+    description: "helm-secrets plugin version. Empty skips it."
     default: "4.2.1"
     required: false
   helm-s3-version:
-    description: "helm-s3 plugin version"
-    default: "0.10.0"
+    description: "helm-s3 plugin version, e.g. 0.10.0. Not installed unless set."
+    default: ""
     required: false
   helm-git-version:
-    description: "helm-git plugin version"
-    default: "0.10.0"
+    description: "helm-git plugin version, e.g. 0.10.0. Not installed unless set."
+    default: ""
     required: false
   helm-x-version:
-    description: "helm-x plugin version"
-    default: "0.8.1"
+    description: "helm-x plugin version, e.g. 0.8.1. Not installed unless set."
+    default: ""
     required: false
   sops-version:
     description: "sops version"
@@ -59,26 +63,45 @@ runs:
         && mv /tmp/helmfile $GITHUB_WORKSPACE/bin/helmfile \
         && chmod +x $GITHUB_WORKSPACE/bin/helmfile
       shell: bash
-    # install helm-diff
-    - run: |
-        helm plugin install https://github.com/databus23/helm-diff --version ${{ inputs.helm-diff-version }}
+    - name: Install helm plugins
       shell: bash
-    # install helm-secrets
-    - run: |
-        helm plugin install https://github.com/jkroepke/helm-secrets --version ${{ inputs.helm-secrets-version }}
-      shell: bash
-    # install helm-s3
-    - run: |
-        helm plugin install https://github.com/hypnoglow/helm-s3.git --version ${{ inputs.helm-s3-version }}
-      shell: bash
-    # install helm-git
-    - run: |
-        helm plugin install https://github.com/aslafy-z/helm-git --version ${{ inputs.helm-git-version }}
-      shell: bash
-    # install helm-x
-    - run: |
-        helm plugin install https://github.com/mumoshu/helm-x --version ${{ inputs.helm-x-version }}
-      shell: bash
+      env:
+        HELM_DIFF_VERSION: ${{ inputs.helm-diff-version }}
+        HELM_SECRETS_VERSION: ${{ inputs.helm-secrets-version }}
+        HELM_S3_VERSION: ${{ inputs.helm-s3-version }}
+        HELM_GIT_VERSION: ${{ inputs.helm-git-version }}
+        HELM_X_VERSION: ${{ inputs.helm-x-version }}
+      run: |
+        # Plugin install hooks download binaries from GitHub, and those downloads
+        # fail now and then. helm-s3's hook saves a GitHub error page as its
+        # tarball and then reports "Invalid checksum".
+        #
+        # A failed hook leaves the plugin registered. Installing it again then
+        # stops with "plugin already exists", so each retry removes it first.
+        # The name is the one in the plugin's plugin.yaml, which helm remove needs.
+        install_plugin() {
+          local name=$1 url=$2 version=$3
+          if [ -z "$version" ]; then
+            echo "Skipping helm plugin $name: no version given."
+            return 0
+          fi
+          for attempt in 1 2 3; do
+            helm plugin install "$url" --version "$version" && return 0
+            helm plugin remove "$name" >/dev/null 2>&1 || true
+            if [ "$attempt" -lt 3 ]; then
+              echo "Install of helm plugin $name failed (attempt $attempt). Retrying."
+              sleep $((attempt * 10))
+            fi
+          done
+          echo "::error::Could not install helm plugin $name $version after 3 attempts."
+          return 1
+        }
+
+        install_plugin diff https://github.com/databus23/helm-diff "$HELM_DIFF_VERSION"
+        install_plugin secrets https://github.com/jkroepke/helm-secrets "$HELM_SECRETS_VERSION"
+        install_plugin s3 https://github.com/hypnoglow/helm-s3.git "$HELM_S3_VERSION"
+        install_plugin helm-git https://github.com/aslafy-z/helm-git "$HELM_GIT_VERSION"
+        install_plugin x https://github.com/mumoshu/helm-x "$HELM_X_VERSION"
     - name: Sops Binary Installer
       uses: mdgreenwald/mozilla-sops-action@v1
       with:
